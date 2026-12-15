@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dynasty draft order</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#13201a);--ink:light-dark(#14241c,#eef4ef);--mut:light-dark(#55645b,#a9b9af);--line:light-dark(#d5ddd7,#33463b);--field:light-dark(#1d6b43,#1d5c3b);--soft:light-dark(#eef4ef,#1b2c23)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{background:var(--field);color:#fff;padding:24px 16px}
+header>*,main{max-width:860px;margin:0 auto}
+h1{font-size:32px;line-height:1.1;margin:0 auto 16px}h2{font-size:21px;margin:32px 0 8px}
+form,.opts{display:flex;flex-wrap:wrap;gap:8px}
+input,select,button{font:inherit;min-height:44px;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+form input{flex:1 1 200px}button{cursor:pointer;font-weight:600}
+main{padding:16px}label{font-size:14px;color:var(--mut);flex:1 1 220px}label select{display:block;width:100%;color:var(--ink)}
+#status{padding:10px 12px;background:var(--soft);border-radius:6px;margin:0 0 16px}
+.team{border-bottom:1px solid var(--line)}
+summary{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;padding:12px 0;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+.n{font-size:22px;font-weight:700}.s{font-size:14px;color:var(--mut)}.r{text-align:right;font-variant-numeric:tabular-nums}
+.name{font-weight:600;overflow-wrap:anywhere}
+.weeks{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;padding:4px 0 16px;font-size:14px}
+.weeks p{margin:0;display:flex;justify-content:space-between;gap:8px}.weeks b{display:block}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}td.r,th.r{text-align:right}
+:focus-visible{outline:3px solid #e0a400;outline-offset:2px}
+</style></head><body>
+<header><h1 id="title">Dynasty draft order</h1>
+<form id="f"><input id="lid" inputmode="numeric" placeholder="Sleeper league ID" aria-label="Sleeper league ID"><button>Load</button></form></header>
+<main><p id="status" role="status">Enter your league ID. It's the long number in the league's URL on sleeper.com.</p>
+<div id="out" hidden>
+<div class="opts"><label>Max PF for playoff tiebreakers<select id="mode"><option value="total">All playoff weeks</option><option value="elim">Only through the week they lost</option></select></label>
+<label>Draft round<select id="round"></select></label></div>
+<h2 id="dh">Draft order</h2><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
+<h2>Check against Sleeper</h2><p class="s">Adds up this tool's max PF for the regular season and compares it with Sleeper's own max PF.</p>
+<button id="check">Run check</button><div id="cmp"></div></div></main>
+<script>{
+const $=id=>document.getElementById(id), API='https://api.sleeper.app/v1';
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const get=async p=>{const r=await fetch(API+p);if(!r.ok)throw Error(`Sleeper returned ${r.status} for ${p}`);return r.json()};
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const num=x=>(Math.abs(x)<.005?0:x).toFixed(2);
+// ---- League rules: edit here if they change ----
+const COUNT_TAXI=true;             // matches Sleeper's max PF, which counts taxi and IR
+const LAST_WEEK=17;
+const DEFAULT_LEAGUE=''; // optional; or open the page with ?league=YOUR_ID
+const FLEX={FLEX:['RB','WR','TE'],SUPER_FLEX:['QB','RB','WR','TE'],REC_FLEX:['WR','TE'],WRRB_FLEX:['WR','RB'],IDP_FLEX:['DL','LB','DB']};
+let D=null;
+
+// Best legal lineup. Greedy by points with augmenting paths is optimal here,
+// because a player scores the same in every slot he can fill.
+function best(players,pts,slots){
+  const pool=players.filter(p=>pts[p]>0).sort((a,b)=>pts[b]-pts[a]), who=Array(slots.length).fill(null);
+  const fits=(p,i)=>(D.pl[p]?.pos||[]).some(x=>(FLEX[slots[i]]||[slots[i]]).includes(x));
+  const place=(p,seen)=>{for(let i=0;i<slots.length;i++)if(!seen.has(i)&&fits(p,i)){seen.add(i);if(who[i]===null||place(who[i],seen)){who[i]=p;return true}}return false};
+  for(const p of pool)place(p,new Set());
+  return {total:who.reduce((s,p)=>s+(p?pts[p]:0),0),line:who.map((p,i)=>({slot:slots[i],p,pts:p?pts[p]:0}))};
+}
+function teamWeek(m,r,countTaxi=COUNT_TAXI){
+  const taxi=new Set(countTaxi?[]:r?.taxi||[]), started=new Set(m.starters||[]);
+  return best((m.players||[]).filter(p=>!taxi.has(p)||started.has(p)),m.players_points||{},D.slots);
+}
+async function loadPlayers(ids){
+  const c=store.get('ddo_players');
+  if(c&&Date.now()-c.t<864e5&&ids.every(i=>c.p[i]))return c.p;
+  const all=await get('/players/nfl'),p={};
+  for(const i of ids){const a=all[i]||{};p[i]={n:[a.first_name,a.last_name].filter(Boolean).join(' ')||i,pos:a.fantasy_positions||(a.position?[a.position]:[])}}
+  store.set('ddo_players',{t:Date.now(),p});return p;
+}
+async function load(id){
+  $('status').textContent='Loading from Sleeper…';$('out').hidden=true;$('cmp').replaceChildren();
+  const [lg,rosters,users,bracket,traded,state]=await Promise.all(['','/rosters','/users','/winners_bracket','/traded_picks'].map(x=>get(`/league/${id}${x}`)).concat(get('/state/nfl')));
+  if(!lg)throw Error('No league with that ID');
+  const start=lg.settings?.playoff_week_start||15, same=String(state.season)===String(lg.season);
+  const now=!same||state.season_type==='post'?99:state.season_type==='regular'?state.week:0;
+  const weeks=[];for(let w=start;w<=LAST_WEEK;w++)weeks.push(w);
+  const ms=await Promise.all(weeks.map(w=>w<=now?get(`/league/${id}/matchups/${w}`):[]));
+  D={id,lg,rosters,start,now,weeks,traded:traded||[],slots:(lg.roster_positions||[]).filter(s=>!['BN','IR','TAXI'].includes(s)),pl:{}};
+  D.pl=await loadPlayers([...new Set(ms.flat().flatMap(m=>m.players||[]))]);
+  if(ms.flat().some(m=>(m.players||[]).length&&!m.players_points))throw Error('Sleeper did not return per-player points, so max PF cannot be calculated');
+  D.teams={};
+  for(const r of rosters){const u=(users||[]).find(u=>u.user_id===r.owner_id);
+    D.teams[r.roster_id]={id:r.roster_id,r,name:u?.metadata?.team_name||u?.display_name||`Team ${r.roster_id}`,
+      wk:weeks.map((w,i)=>{const m=(ms[i]||[]).find(m=>m.roster_id===r.roster_id);return m?teamWeek(m,r):null})}}
+  // Playoff results: a team's first bracket loss is its elimination, so placement games are ignored.
+  const games=[...(bracket||[])].sort((a,b)=>a.r-b.r), inn=new Set(), out={};
+  for(const g of games){for(const t of [g.t1,g.t2])if(Number.isInteger(t))inn.add(t);if(g.l&&!out[g.l])out[g.l]=g.r}
+  D.projected=!inn.size||now<start;
+  if(!inn.size){const n=lg.settings?.playoff_teams||6,s=r=>r.settings||{};
+    [...rosters].sort((a,b)=>(s(b).wins||0)-(s(a).wins||0)||(s(b).fpts||0)-(s(a).fpts||0)).slice(0,n).forEach(r=>inn.add(r.roster_id))}
+  const maxR=Math.max(0,...games.map(g=>g.r)), champ=games.find(g=>g.p===1||(g.r===maxR&&!g.p))?.w;
+  for(const t of Object.values(D.teams)){t.in=inn.has(t.id);t.out=out[t.id]||0;t.champ=t.id===champ}
+  D.missing=ms.some((m,i)=>weeks[i]<=now&&m.length&&m.filter(x=>x.players_points&&Object.keys(x.players_points).length).length<rosters.length);
+  $('title').textContent=`${lg.name} draft order`;
+  const n=lg.settings?.draft_rounds||4;$('round').replaceChildren(...Array.from({length:n},(_,i)=>{const o=el('option','',`Round ${i+1}`);o.value=i+1;return o}));
+  $('out').hidden=false;render();
+  store.set('ddo_league',id);try{history.replaceState(null,'','?league='+id)}catch{}
+}
+function maxpf(t){
+  const stop=$('mode').value==='elim'&&t.in&&t.out?D.start+t.out-1:99;
+  return t.wk.reduce((s,w,i)=>s+(w&&D.weeks[i]<=stop?w.total:0),0);
+}
+function order(){
+  const tier=t=>!t.in?0:t.champ?1000:t.out||999;
+  return Object.values(D.teams).map(t=>({...t,tot:maxpf(t)})).sort((a,b)=>tier(a)-tier(b)||a.tot-b.tot||a.id-b.id);
+}
+function render(){
+  const rd=+$('round').value, yr=String(+D.lg.season+1);
+  $('dh').textContent=`${yr} draft, round ${rd}`;
+  const done=D.lg.status==='complete'||D.now>LAST_WEEK;
+  let s=D.now<D.start?`Week ${D.start} hasn't started, so there's no max PF to rank by yet. This order is a placeholder.`:done?'Final: all playoff weeks are in.':`Provisional: scores through week ${Math.min(D.now,LAST_WEEK)}, which may still be in progress.`;
+  if(D.projected)s+=' Playoff teams are projected.';
+  if(D.missing)s+=' Warning: Sleeper returned no player points for some teams, so their totals may be low.';
+  $('status').textContent=s;
+  $('list').replaceChildren(...order().map((t,i)=>{
+    const d=el('details','team'),h=el('summary'),mid=el('div'),right=el('div','r');
+    const tr=D.traded.find(p=>String(p.season)===yr&&p.round===rd&&p.roster_id===t.id), own=tr&&tr.owner_id!==t.id?D.teams[tr.owner_id]:null;
+    mid.append(el('div','name',own?own.name:t.name));
+    const why=!t.in?'Missed playoffs':t.champ?'Champion':t.out?`Out in playoff round ${t.out}`:'In playoffs';
+    mid.append(el('div','s',(own?`via ${t.name} · `:'')+why));
+    right.append(el('div','n',num(t.tot)),el('div','s','max PF'));
+    h.append(el('div','n',`${rd}.${String(i+1).padStart(2,'0')}`),mid,right);
+    const ws=el('div','weeks');
+    t.wk.forEach((w,j)=>{const b=el('div');b.append(el('b','',`Week ${D.weeks[j]}: ${w?num(w.total):'not played'}`));
+      w?.line.forEach(x=>{const p=el('p');p.append(el('span','',`${x.slot.replace('SUPER_FLEX','SF')} ${x.p?D.pl[x.p].n:'empty'}`),el('span','',num(x.pts)));b.append(p)});ws.append(b)});
+    d.append(h,ws);return d}));
+}
+async function check(){
+  $('cmp').textContent='Calculating…';
+  const n=Math.min(D.start-1,D.now),ms=await Promise.all(Array.from({length:n},(_,i)=>get(`/league/${D.id}/matchups/${i+1}`)));
+  D.pl=await loadPlayers([...new Set([...Object.keys(D.pl),...ms.flat().flatMap(m=>m.players||[])])]);
+  const tb=el('table'),row=(c,tag)=>{const r=el('tr');c.forEach((x,i)=>r.append(el(tag,i?'r':'',x)));return r};
+  tb.append(row(['Team','This tool','Sleeper','Gap'],'th'));
+  for(const t of Object.values(D.teams)){
+    const a=ms.reduce((s,m)=>{const x=m.find(x=>x.roster_id===t.id);return s+(x?teamWeek(x,t.r).total:0)},0);
+    const q=t.r.settings||{},has=q.ppts!=null,sl=(q.ppts||0)+(q.ppts_decimal||0)/100;
+    tb.append(row([t.name,num(a),has?num(sl):'n/a',has?num(a-sl):'n/a'],'td'))}
+  $('cmp').replaceChildren(tb,el('p','s',`Weeks 1-${n}. Every gap should be 0.00.`));
+}
+const go=id=>load(id).catch(e=>{$('status').textContent=`Couldn't load the league: ${e.message}. Check the ID and your connection. If you opened this from a chat or file preview, open it in a regular browser.`});
+$('f').addEventListener('submit',e=>{e.preventDefault();const id=$('lid').value.match(/\d{6,}/)?.[0];id?go(id):$('status').textContent='That doesn\'t look like a league ID.'});
+$('mode').addEventListener('change',()=>{store.set('ddo_mode',$('mode').value);render()});$('round').addEventListener('change',render);
+$('check').addEventListener('click',()=>check().catch(e=>{$('cmp').textContent='Check failed: '+e.message}));
+$('mode').value=store.get('ddo_mode')==='elim'?'elim':'total';
+const first=new URLSearchParams(location.search).get('league')||store.get('ddo_league')||DEFAULT_LEAGUE;if(/^\d+$/.test(first||'')){$('lid').value=first;go(first)}
+window.__best=(p,pts,s,pl)=>{const o=D;D={pl};const r=best(p,pts,s).total;D=o;return r};
+}</script></body></html>
