@@ -25,6 +25,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;p
 .tabs{display:flex;gap:8px;margin:0 0 16px}.tabs button[aria-selected=true]{background:var(--field);color:#fff;border-color:var(--field)}
 #swbest{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:16px 0 0}#swbest div{padding:10px 12px;background:var(--soft);border-radius:6px}#swbest b{display:block;font-size:18px}
 .big{font-size:21px;font-weight:700;margin:16px 0 8px}.me{background:var(--soft);font-weight:600}
+#projm summary{cursor:pointer;font-weight:600;color:var(--ink);padding:8px 0}#projm li{margin:0 0 8px}#projm ol{padding-left:20px}#proj a{color:inherit}
 </style></head><body>
 <header><h1 id="title">Dynasty draft order</h1>
 <form id="f"><input id="lid" inputmode="numeric" placeholder="Sleeper league ID" aria-label="Sleeper league ID"><button>Load</button></form></header>
@@ -34,7 +35,17 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;p
 <div id="tab-draft">
 <div class="opts"><label>Max PF for playoff tiebreakers<select id="mode"><option value="total">All playoff weeks</option><option value="elim">Only through the week they lost</option></select></label>
 <label>Draft round<select id="round"></select></label></div>
-<h2 id="dh">Draft order</h2><p id="proj" class="s" hidden></p><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
+<h2 id="dh">Draft order</h2><div id="proj" hidden><p class="s" id="projl"></p>
+<details class="s" id="projm"><summary>How the chance is calculated</summary>
+<ol>
+<li><b>Week 15</b> is each team's actual max PF, from <a href="https://sleeper.com">Sleeper</a>.</li>
+<li><b>Each player's expected points</b> for weeks 16-17: μ = 0.6 × projection + 0.4 × own average. The projection is <a href="https://propsims.com/season-long/rest-of-season/">PropSims</a> rest-of-season full-PPR points per game, built from sportsbook player props. A few players without one use <a href="https://fantasydata.com/nfl/ppr-rankings">FantasyData</a>'s weekly PPR projection. Own average = (g·a + g₄·a₄ + 2·5) / (g + g₄ + 2), where g and a are games and points per game this season in this league's scoring, g₄ and a₄ are the same for the last 4 weeks, and the 2·5 pulls small samples toward 5 points.</li>
+<li><b>Chance of playing</b>: PropSims' projected games remaining ÷ games left, or 0 for players out for the season or on IR in <a href="https://sports.yahoo.com/fantasy/">Yahoo Sports</a>' week 15 injury report. Bucky Irving is set to 0. Other questionable players were given an estimated chance, from 10% to 93%.</li>
+<li><b>One simulated week</b>: each player scores a random amount from a gamma distribution with mean μ and standard deviation 2 + 0.42μ, or 0 if he sits. The team's score is its best legal lineup (QB, 2 RB, 3 WR, TE, 2 FLEX, SUPER_FLEX) from those scores, which is max PF.</li>
+<li><b>Calibration</b>: every team gets +11.3 points a week, so the simulated league average matches the actual average max PF (161.6), plus a random team-wide offset with a standard deviation of 8 points a week.</li>
+<li><b>Result</b>: total = week 15 + simulated weeks 16 and 17. This is repeated 20,000 times. A team's chance is the share of runs where it has the lowest total among teams that missed the playoffs.</li>
+</ol>
+<p>Estimated rather than sourced: the 0.6/0.4 weighting, the 5-point pull, the spread (2 + 0.42μ, ±8), and the chances for questionable players.</p></details></div><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
 <h2>Check against Sleeper</h2><p class="s">Adds up this tool's max PF for the regular season and compares it with Sleeper's own max PF.</p>
 <button id="check">Run check</button><div id="cmp"></div></div>
 <div id="tab-swap" hidden>
@@ -55,10 +66,10 @@ const LAST_WEEK=17;
 const DEFAULT_LEAGUE=''; // optional; or open the page with ?league=YOUR_ID
 const FLEX={FLEX:['RB','WR','TE'],SUPER_FLEX:['QB','RB','WR','TE'],REC_FLEX:['WR','TE'],WRRB_FLEX:['WR','RB'],IDP_FLEX:['DL','LB','DB']};
 let D=null;
-// Claude's projected chance of the 1.01 pick, by roster_id. A snapshot: it does not update with live scores.
+// Projected chance of the 1.01 pick, by roster_id. A snapshot: it does not update with live scores.
 // Shown only for the league whose ID hashes to `league`, so the ID stays out of this public file.
 const PROJ={league:'e3c353a55f0a5fb5473cdef4e065113343c30a33abbe5b5e34ee84444d05dac3',round:1,
-  label:"Chance of the 1.01 pick, projected by Claude on December 22, 2026: actual week 15 scores plus a simulation of weeks 16-17 using projections only, assuming Bucky Irving is out. It doesn't update with live scores.",
+  label:"Chance of the 1.01 pick, as of December 22, 2026 (after week 15). It doesn't update with live scores.",
   p:{3:66,6:16,10:16,11:2,4:0,9:0}};
 const sha=async x=>{try{return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x)))].map(b=>b.toString(16).padStart(2,'0')).join('')}catch{return ''}};
 
@@ -124,7 +135,7 @@ function render(){
   const rd=+$('round').value, yr=String(+D.lg.season+1);
   $('dh').textContent=`${yr} draft, round ${rd}`;
   const done=D.lg.status==='complete'||D.now>LAST_WEEK, showP=D.proj&&!done&&rd===PROJ.round;
-  $('proj').hidden=!showP;$('proj').textContent=PROJ.label;
+  $('proj').hidden=!showP;$('projl').textContent=PROJ.label;
   let s=D.now<D.start?`Week ${D.start} hasn't started, so there's no max PF to rank by yet. This order is a placeholder.`:done?'Final: all playoff weeks are in.':`Provisional: scores through week ${Math.min(D.now,LAST_WEEK)}, which may still be in progress.`;
   if(D.projected)s+=' Playoff teams are projected.';
   if(D.missing)s+=' Warning: Sleeper returned no player points for some teams, so their totals may be low.';
