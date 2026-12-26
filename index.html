@@ -22,16 +22,27 @@ summary::-webkit-details-marker{display:none}
 .weeks p{margin:0;display:flex;justify-content:space-between;gap:8px}.weeks b{display:block}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}td.r,th.r{text-align:right}
 :focus-visible{outline:3px solid #e0a400;outline-offset:2px}
+.tabs{display:flex;gap:8px;margin:0 0 16px}.tabs button[aria-selected=true]{background:var(--field);color:#fff;border-color:var(--field)}
+#swbest{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:16px 0 0}#swbest div{padding:10px 12px;background:var(--soft);border-radius:6px}#swbest b{display:block;font-size:18px}
+.big{font-size:21px;font-weight:700;margin:16px 0 8px}.me{background:var(--soft);font-weight:600}
 </style></head><body>
 <header><h1 id="title">Dynasty draft order</h1>
 <form id="f"><input id="lid" inputmode="numeric" placeholder="Sleeper league ID" aria-label="Sleeper league ID"><button>Load</button></form></header>
 <main><p id="status" role="status">Enter your league ID. It's the long number in the league's URL on sleeper.com.</p>
 <div id="out" hidden>
+<div class="tabs" role="tablist"><button role="tab" data-t="draft" aria-selected="true">Draft order</button><button role="tab" data-t="swap" aria-selected="false">Schedule swap</button></div>
+<div id="tab-draft">
 <div class="opts"><label>Max PF for playoff tiebreakers<select id="mode"><option value="total">All playoff weeks</option><option value="elim">Only through the week they lost</option></select></label>
 <label>Draft round<select id="round"></select></label></div>
 <h2 id="dh">Draft order</h2><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
 <h2>Check against Sleeper</h2><p class="s">Adds up this tool's max PF for the regular season and compares it with Sleeper's own max PF.</p>
-<button id="check">Run check</button><div id="cmp"></div></div></main>
+<button id="check">Run check</button><div id="cmp"></div></div>
+<div id="tab-swap" hidden>
+<h2>Schedule swap</h2><p class="s">What a team's regular-season record would have been against another team's opponents, using actual scores. If that schedule has the team playing itself, it plays the other team instead.</p>
+<div class="opts"><label>Team<select id="sa"></select></label><label>With the schedule of<select id="sb"></select></label></div>
+<div id="swbest"></div><p id="swres" class="big" role="status"></p><div id="swweeks" class="scroll"></div>
+<h2>Every schedule</h2><p class="s" id="swnote"></p><div id="swall" class="scroll"></div>
+</div></div></main>
 <script>{
 const $=id=>document.getElementById(id), API='https://api.sleeper.app/v1';
 const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
@@ -91,7 +102,7 @@ async function load(id){
   D.missing=ms.some((m,i)=>weeks[i]<=now&&m.length&&m.filter(x=>x.players_points&&Object.keys(x.players_points).length).length<rosters.length);
   $('title').textContent=`${lg.name} draft order`;
   const n=lg.settings?.draft_rounds||4;$('round').replaceChildren(...Array.from({length:n},(_,i)=>{const o=el('option','',`Round ${i+1}`);o.value=i+1;return o}));
-  $('out').hidden=false;render();
+  $('out').hidden=false;render();if(!$('tab-swap').hidden)openSwap();
   store.set('ddo_league',id);try{history.replaceState(null,'','?league='+id)}catch{}
 }
 function maxpf(t){
@@ -135,6 +146,60 @@ async function check(){
     tb.append(row([t.name,num(a),has?num(sl):'n/a',has?num(a-sl):'n/a'],'td'))}
   $('cmp').replaceChildren(tb,el('p','s',`Weeks 1-${n}. Every gap should be 0.00.`));
 }
+// ---- Schedule swap ----
+let S=null;
+async function sched(){
+  if(S&&S.id===D.id)return S;
+  const n=Math.min(D.start-1,D.now),ms=await Promise.all(Array.from({length:n},(_,i)=>get(`/league/${D.id}/matchups/${i+1}`)));
+  S={id:D.id,wk:ms.map(w=>{const pts={},opp={},by={};
+    for(const m of w){pts[m.roster_id]=m.custom_points??m.points??0;if(m.matchup_id!=null)(by[m.matchup_id]??=[]).push(m.roster_id)}
+    for(const g of Object.values(by))if(g.length===2){opp[g[0]]=g[1];opp[g[1]]=g[0]}
+    return {pts,opp}})};
+  return S;
+}
+function rec(a,b){
+  let W=0,L=0,T=0;const rows=[];
+  S.wk.forEach((w,i)=>{let o=w.opp[b];if(o==null||w.opp[a]==null)return;if(o===a)o=b;
+    const x=w.pts[a],y=w.pts[o],r=x>y?'W':x<y?'L':'T';r==='W'?W++:r==='L'?L++:T++;rows.push([i+1,o,x,y,r])});
+  return {W,L,T,rows};
+}
+const fr=r=>`${r.W}-${r.L}`+(r.T?`-${r.T}`:'');
+function swap(){
+  if(!S||S.id!==D.id)return;
+  const a=+$('sa').value,b=+$('sb').value,nm=id=>D.teams[id]?.name||`Team ${id}`;
+  store.set('ddo_swap',[a,b]);
+  const act=rec(a,a),x=rec(a,b),d=x.W-act.W;
+  $('swres').textContent=a===b?`${nm(a)}: ${fr(act)}, its actual record`:`${nm(a)} with ${nm(b)}'s schedule: ${fr(x)} (actual ${fr(act)}, ${d>0?'+':''}${d} wins)`;
+  const row=(c,tag,cls)=>{const r=el('tr',cls||'');c.forEach((v,i)=>r.append(el(tag,i>1?'r':'',v)));return r};
+  const t=el('table');t.append(row(['Week','Opponent','Score','Result'],'th'));
+  x.rows.forEach(([w,o,p,q,res])=>t.append(row([w,nm(o),`${p.toFixed(2)}-${q.toFixed(2)}`,res],'td')));
+  $('swweeks').replaceChildren(t);
+  const all=Object.values(D.teams).map(s=>({s,r:rec(a,s.id)})).sort((p,q)=>q.r.W-p.r.W||p.r.L-q.r.L);
+  const u=el('table');u.append(row(['Schedule of','Record','Wins vs actual'],'th'));
+  all.forEach(({s,r})=>{const k=r.W-act.W;u.append(row([s.name,fr(r),s.id===a?'actual':(k>0?'+':'')+k],'td',s.id===a?'me':''))});
+  $('swall').replaceChildren(u);
+  // Best and worst of the other teams' schedules; ties are all named.
+  const oth=all.filter(x=>x.s.id!==a),key=x=>x.r.W-x.r.L;
+  if(oth.length){const hi=Math.max(...oth.map(key)),lo=Math.min(...oth.map(key)),card=(h,list)=>{const c=el('div');c.append(el('span','s',h),el('b','',list.map(x=>x.s.name).join(', ')),el('span','s',`${fr(list[0].r)}, ${(list[0].r.W-act.W>0?'+':'')+(list[0].r.W-act.W)} wins vs actual`));return c};
+    $('swbest').replaceChildren(card('Best schedule for '+nm(a),oth.filter(x=>key(x)===hi)),card('Worst schedule for '+nm(a),oth.filter(x=>key(x)===lo)))}
+  $('swnote').textContent=`${nm(a)}'s record with each team's schedule, weeks 1-${S.wk.length}.`;
+}
+async function openSwap(){
+  const ts=Object.values(D.teams).sort((p,q)=>p.name.localeCompare(q.name)),opt=t=>{const o=el('option','',t.name);o.value=t.id;return o};
+  if($('sa').options.length!==ts.length||$('sa').dataset.lg!==D.id){
+    const [a,b]=store.get('ddo_swap')||[];
+    $('sa').replaceChildren(...ts.map(opt));$('sb').replaceChildren(...ts.map(opt));$('sa').dataset.lg=D.id;
+    $('sa').value=D.teams[a]?a:ts[0].id;$('sb').value=D.teams[b]?b:ts[1]?.id??ts[0].id;
+  }
+  $('swres').textContent='Loading regular-season scores…';$('swweeks').replaceChildren();$('swall').replaceChildren();
+  try{await sched();swap()}catch(e){$('swres').textContent='Could not load the schedule: '+e.message}
+}
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  $('tab-draft').hidden=b.dataset.t!=='draft';$('tab-swap').hidden=b.dataset.t!=='swap';
+  if(b.dataset.t==='swap')openSwap();
+}));
+$('sa').addEventListener('change',swap);$('sb').addEventListener('change',swap);
 const go=id=>load(id).catch(e=>{$('status').textContent=`Couldn't load the league: ${e.message}. Check the ID and your connection. If you opened this from a chat or file preview, open it in a regular browser.`});
 $('f').addEventListener('submit',e=>{e.preventDefault();const id=$('lid').value.match(/\d{6,}/)?.[0];id?go(id):$('status').textContent='That doesn\'t look like a league ID.'});
 $('mode').addEventListener('change',()=>{store.set('ddo_mode',$('mode').value);render()});$('round').addEventListener('change',render);
