@@ -36,16 +36,8 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;p
 <div class="opts"><label>Max PF for playoff tiebreakers<select id="mode"><option value="total">All playoff weeks</option><option value="elim">Only through the week they lost</option></select></label>
 <label>Draft round<select id="round"></select></label></div>
 <h2 id="dh">Draft order</h2><div id="proj" hidden><p class="s" id="projl"></p>
-<details class="s" id="projm"><summary>How the chance is calculated</summary>
-<ol>
-<li><b>Week 15</b> is each team's actual max PF, from <a href="https://sleeper.com">Sleeper</a>.</li>
-<li><b>Each player's expected points</b> for weeks 16-17: μ = 0.6 × projection + 0.4 × own average. The projection is <a href="https://propsims.com/season-long/rest-of-season/">PropSims</a> rest-of-season full-PPR points per game, built from sportsbook player props. A few players without one use <a href="https://fantasydata.com/nfl/ppr-rankings">FantasyData</a>'s weekly PPR projection. Own average = (g·a + g₄·a₄ + 2·5) / (g + g₄ + 2), where g and a are games and points per game this season in this league's scoring, g₄ and a₄ are the same for the last 4 weeks, and the 2·5 pulls small samples toward 5 points.</li>
-<li><b>Chance of playing</b>: PropSims' projected games remaining ÷ games left, or 0 for players out for the season or on IR in <a href="https://sports.yahoo.com/fantasy/">Yahoo Sports</a>' week 15 injury report. Bucky Irving is set to 0. Other questionable players were given an estimated chance, from 10% to 93%.</li>
-<li><b>One simulated week</b>: each player scores a random amount from a gamma distribution with mean μ and standard deviation 2 + 0.42μ, or 0 if he sits. The team's score is its best legal lineup (QB, 2 RB, 3 WR, TE, 2 FLEX, SUPER_FLEX) from those scores, which is max PF.</li>
-<li><b>Calibration</b>: every team gets +11.3 points a week, so the simulated league average matches the actual average max PF (161.6), plus a random team-wide offset with a standard deviation of 8 points a week.</li>
-<li><b>Result</b>: total = week 15 + simulated weeks 16 and 17. This is repeated 20,000 times. A team's chance is the share of runs where it has the lowest total among teams that missed the playoffs.</li>
-</ol>
-<p>Estimated rather than sourced: the 0.6/0.4 weighting, the 5-point pull, the spread (2 + 0.42μ, ±8), and the chances for questionable players.</p></details></div><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
+<details class="s" id="projm"><summary>How it's calculated</summary>
+<p>Week 15 is each team's actual max PF from <a href="https://sleeper.com">Sleeper</a>. Weeks 16-17 are simulated 20,000 times: each player's points come mostly from <a href="https://propsims.com/season-long/rest-of-season/">PropSims</a> projections, which are built from sportsbook props, mixed with his own season average and adjusted for injuries. Each team's best possible lineup is taken every week. A team's chance is how often it finished lowest. Some inputs are estimates, such as how often questionable players suit up.</p></details></div><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
 <h2>Check against Sleeper</h2><p class="s">Adds up this tool's max PF for the regular season and compares it with Sleeper's own max PF.</p>
 <button id="check">Run check</button><div id="cmp"></div></div>
 <div id="tab-swap" hidden>
