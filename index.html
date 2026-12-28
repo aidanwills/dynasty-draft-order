@@ -37,7 +37,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;p
 <label>Draft round<select id="round"></select></label></div>
 <h2 id="dh">Draft order</h2><div id="proj" hidden><p class="s" id="projl"></p>
 <details class="s" id="projm"><summary>How it's calculated</summary>
-<p>Week 15 is each team's actual max PF from <a href="https://sleeper.com">Sleeper</a>. Weeks 16-17 are simulated 20,000 times: each player's points come mostly from <a href="https://propsims.com/season-long/rest-of-season/">PropSims</a> projections, which are built from sportsbook props, mixed with his own season average and adjusted for injuries. Each team's best possible lineup is taken every week. A team's chance is how often it finished lowest. Some inputs are estimates, such as how often questionable players suit up.</p></details></div><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
+<p>Weeks 15 and 16 use each team's actual max PF from <a href="https://sleeper.com">Sleeper</a>. Players in the Jaguars-Cowboys game and all of week 17 are simulated 20,000 times: each player's points come mostly from <a href="https://propsims.com/season-long/rest-of-season/">PropSims</a> projections, which are built from sportsbook props, mixed with his own season average and adjusted for injuries. Each team's best possible lineup is taken every week. A team's chance is how often it finished lowest. Some inputs are estimates, such as how often questionable players suit up.</p></details></div><p class="s">Tap a team to see its best lineup each week.</p><div id="list"></div>
 <h2>Check against Sleeper</h2><p class="s">Adds up this tool's max PF for the regular season and compares it with Sleeper's own max PF.</p>
 <button id="check">Run check</button><div id="cmp"></div></div>
 <div id="tab-swap" hidden>
@@ -61,8 +61,8 @@ let D=null;
 // Projected chance of the 1.01 pick, by roster_id. A snapshot: it does not update with live scores.
 // Shown only for the league whose ID hashes to `league`, so the ID stays out of this public file.
 const PROJ={league:'e3c353a55f0a5fb5473cdef4e065113343c30a33abbe5b5e34ee84444d05dac3',round:1,
-  label:"Chance of the 1.01 pick, as of December 22, 2026 (after week 15). It doesn't update with live scores.",
-  p:{3:66,6:16,10:16,11:2,4:0,9:0}};
+  label:"Chance of the 1.01 pick, as of December 27, 2026, with week 16 in except the Jaguars-Cowboys game. It doesn't update with live scores.",
+  p:{3:82,10:11,6:5,11:2,4:0,9:0}};
 const sha=async x=>{try{return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x)))].map(b=>b.toString(16).padStart(2,'0')).join('')}catch{return ''}};
 
 // Best legal lineup. Greedy by points with augmenting paths is optimal here,
